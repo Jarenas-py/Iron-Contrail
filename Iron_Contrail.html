@@ -114,6 +114,7 @@ h1 span{color:var(--hud)}
 .pb{padding:2px 16px 16px;color:var(--mut);font-size:15px;line-height:1.5}
 .keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:9px 24px;margin:4px 0 12px}
 .k{display:flex;align-items:center;gap:12px}
+.k.toggle{cursor:pointer}.k.toggle input{width:18px;height:18px;margin:0;accent-color:var(--hud)}
 .kk{flex:none;min-width:92px;display:flex;gap:4px;flex-wrap:wrap}
 kbd{font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);padding:3px 8px;border-radius:5px;background:#263f5d;border:1px solid rgba(255,255,255,.18);border-bottom-width:3px}
 .k span:last-child{color:var(--fg)}
@@ -177,8 +178,9 @@ kbd{font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var
 <details class="panel" id="ctl"><summary>Flight controls</summary><div class="pb">
 <div class="keys">
 <div class="k"><span class="kk"><kbd>S</kbd><kbd>W</kbd></span><span>Pitch nose up / down (also ↓ ↑)</span></div>
-<div class="k"><span class="kk"><kbd>A</kbd><kbd>D</kbd></span><span>Roll left / right (also ← →)</span></div>
-<div class="k"><span class="kk"><kbd>Q</kbd><kbd>E</kbd></span><span>Yaw left / right</span></div>
+<label class="k toggle"><input type="checkbox" id="invertPitch"><span>Invert pitch controls</span></label>
+<div class="k"><span class="kk"><kbd>A</kbd><kbd>D</kbd></span><span>Roll left / right; hold to roll, release to hold bank (also ← →)</span></div>
+<div class="k"><span class="kk"><kbd>Q</kbd><kbd>E</kbd></span><span>Rudder / yaw left / right</span></div>
 <div class="k"><span class="kk"><kbd>Shift</kbd><kbd>Ctrl</kbd></span><span>Speed up / slow down</span></div>
 <div class="k"><span class="kk"><kbd>Space</kbd></span><span>Fire the gun</span></div>
 <div class="k"><span class="kk"><kbd>F</kbd></span><span>Fire missile (hold the target ahead to lock)</span></div>
@@ -188,7 +190,7 @@ kbd{font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var
 <div class="k"><span class="kk"><kbd>J</kbd></span><span>Eject (ends the flight)</span></div>
 <div class="k"><span class="kk"><kbd>Right mouse</kbd></span><span>Hold and drag for free camera, wheel zooms</span></div>
 </div>
-<p>To turn hard, roll toward the target, then pull up. On touch screens, on-screen buttons appear during flight.</p>
+<p>Bank toward a turn and pull to sustain it; use rudder for small yaw corrections. If STALL appears, lower the nose and add throttle. On touch screens, on-screen buttons appear during flight.</p>
 </div></details>
 <details class="panel" id="cr"><summary>Credits and licenses</summary><div class="pb"><small>F-14 and F-15 models: FlightGear project (Richard Harrison and contributors), <a href="https://github.com/Zaretto/fg-aircraft">source</a>, GNU GPL v2 or later. F-16: <a href="https://github.com/NikolaiVChr/f16">NikolaiVChr/f16</a> contributors, GPL v2. F-35: <a href="https://github.com/FGMEMBERS/F-35B">FGMEMBERS/F-35B</a> contributors, GPL v3; panel openings closed and canopy, cockpit and exhaust nozzle added for this game. F/A-18: FlightGear F18 by Fabrice Kauffmann, <a href="https://github.com/FGMEMBERS/f18">source</a>, GPL v2 or later. F-22: <a href="https://github.com/racerretrocoder/Flightgear-F-22A-Raptor">racerretrocoder/Flightgear-F-22A-Raptor</a>, GPL v2. All modified, no warranty.</small></div></details>
 </div>
@@ -218,6 +220,8 @@ const $=id=>document.getElementById(id),V=THREE.Vector3;
 let pick=8,run=false,P,foes=[],shots=[],fx=[],wave,score,lockT,target,keys={},last=0,mslT,flareT,flares,msl;
 try{const s=localStorage.getItem('ic.pick');if(s!==null&&+s>=0&&+s<JETS.length)pick=+s}catch(e){}
 let hiScore=0;try{hiScore=+localStorage.getItem('ic.best')||0}catch(e){}
+let pitchInverted=false;try{pitchInverted=localStorage.getItem('ic.pitchInverted')==='true'}catch(e){}
+const pitchInvert=$('invertPitch');pitchInvert.checked=pitchInverted;pitchInvert.addEventListener('change',()=>{pitchInverted=pitchInvert.checked;try{localStorage.setItem('ic.pitchInverted',pitchInverted)}catch(e){}});
 const rng=k=>{const a=JETS.map(j=>j[k]);return[Math.min(...a),Math.max(...a)]},RG={2:rng(2),3:rng(3),4:rng(4),5:rng(5)};
 const nrm=(v,r)=>(.2+.8*(v-r[0])/((r[1]-r[0])||1)).toFixed(2),gcls=g=>g=='5th'?'g5':g=='4.5'?'g45':'g4',jname=j=>{const i=j[0].indexOf(' ');return[j[0].slice(0,i),j[0].slice(i+1)]};
 const bars=(j,full)=>[[full?'Speed':'SPD',2],[full?'Agility':'AGL',3],[full?'Armor':'ARM',4],[full?'Missiles':'MSL',5]].map(([l,k])=>`<span class="br"><span>${l}</span><span class="m"><i style="--v:${nrm(j[k],RG[k])}"></i></span><b>${j[k]}</b></span>`).join('');
@@ -318,6 +322,11 @@ function jet(j,color){const name=j[0];if(/18/.test(name)){const g=real(MODELS['F
  S.add(g);return installGunPort(g,j)}
 
 const fwd=o=>new V(0,0,1).applyQuaternion(o.quaternion);
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+function aeroStep(m,vel,referenceSpeed,dt){const speed=vel.length(),dir=speed>.01?vel.clone().multiplyScalar(1/speed):fwd(m),local=vel.clone().applyQuaternion(m.quaternion.clone().invert()),alpha=Math.atan2(-local.y,Math.max(1,local.z)),stallSpeed=referenceSpeed*.7;
+ const cl=clamp(1+4*alpha,.2,2.4),stallFade=clamp(1-Math.max(0,alpha-.28)/.36,.1,1),lift=9.8*(speed/referenceSpeed)**2*cl*stallFade*clamp(speed/(stallSpeed*.72),0,1),liftDir=new V(0,1,0).applyQuaternion(m.quaternion).projectOnPlane(dir);
+ if(liftDir.lengthSq()>.0001)vel.addScaledVector(liftDir.normalize(),lift*dt);vel.addScaledVector(new V(1,0,0).applyQuaternion(m.quaternion),-local.x*clamp(speed/referenceSpeed,.2,1.5)*1.2*dt);vel.y-=9.8*dt;vel.multiplyScalar(Math.exp(-(.015+Math.max(0,alpha)**2*.6)*dt));
+ return{speed:vel.length(),stall:Math.max(clamp((stallSpeed*1.1-speed)/(stallSpeed*.35),0,1),clamp((alpha-.28)/.25,0,1))}}
 // --- effects: soft smoke and glow sprites, missile motors, launches, hits, flares
 const dot=stops=>{const c=document.createElement('canvas');c.width=c.height=64;const q=c.getContext('2d'),g=q.createRadialGradient(32,32,0,32,32,32);stops.forEach(([o,a])=>g.addColorStop(o,`rgba(255,255,255,${a})`));q.fillStyle=g;q.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)};
 const SMOKE=dot([[0,.95],[.62,.75],[1,0]]),GLOW=dot([[0,1],[.18,.9],[.45,.3],[1,0]]);
@@ -382,7 +391,7 @@ function anim(g,roll,pit,rud,sp,boost,dt){const u=g.userData,e=Math.min(1,dt*10)
  u.ail.forEach(([o,s])=>to(o,'x',-s*roll*.55));u.stab.forEach(([o,s])=>to(o,'x',pit*.4-s*roll*.15));const air=boost<.5;u.rud.forEach(([o,s])=>to(o,'y',rud*.6+(air&&!u.brk.length?s*.55:0)));u.brk.forEach(([o,d])=>to(o,'x',air?d*.95:0));
  u.wing.forEach(([o,s])=>{const t=Math.max(0,Math.min(1,(sp-50)/50));to(o,'y',o.userData.ax?s*t*.8:-s*(1-t)*.65)});
  u.glow.forEach(o=>o.scale.set(1,Math.max(.2,boost*boost*rnd(.9,1.1)),1));if(u.door)to(u.door,'x',sp<60?1.1:0)}
-function spawn(){wave++;const n=1+wave;for(let i=0;i<n;i++){const ace=wave==5&&i==0,m=shadowize(jet(JETS[ace?8:4],ace?0x111111:0x9a3b30)),a=Math.random()*6.28;m.position.set(P.m.position.x+Math.sin(a)*600,120+Math.random()*200,P.m.position.z+Math.cos(a)*600);m.rotation.order='YXZ';m.scale.setScalar(1.3);foes.push({m,hp:ace?260:40,sp:ace?80:45+wave*4,cool:4+Math.random()*4,ace})}}
+function spawn(){wave++;const n=1+wave;for(let i=0;i<n;i++){const ace=wave==5&&i==0,m=shadowize(jet(JETS[ace?8:4],ace?0x111111:0x9a3b30)),a=Math.random()*6.28;m.position.set(P.m.position.x+Math.sin(a)*600,120+Math.random()*200,P.m.position.z+Math.cos(a)*600);const d=P.m.position.clone().sub(m.position),heading=Math.atan2(d.x,d.z),pitch=Math.atan2(d.y,Math.hypot(d.x,d.z));m.rotation.set(-pitch,heading,0,'YXZ');m.scale.setScalar(1.3);const sp=ace?80:45+wave*4;foes.push({m,hp:ace?260:40,sp,vel:fwd(m).multiplyScalar(sp),heading,pitch,bank:0,orbit:Math.random()<.5?-1:1,cool:4+Math.random()*4,ace})}}
 function shoot(from,dir,isMsl,own,tgt,gunDamage=8){let m;if(isMsl){m=addMotor(missileModel(1),3.66);m.position.copy(from);m.lookAt(from.clone().add(dir));S.add(m)}else m=tracer(from,dir,!own);const v=dir.clone().multiplyScalar(isMsl?(own?190:110):420);if(own&&!isMsl&&P)v.addScaledVector(fwd(P.m),P.sp);const s={m,v,msl:isMsl,own,tgt,t:isMsl?6:1.4,dmg:isMsl?(own?60:25):own?gunDamage:4,len:3.66,max:isMsl?(own?190:110):420};shots.push(s);if(isMsl&&!own)ignite(s)}
 
 // name, short, lock range, lock time, speed, turn, damage, length, body colour, radius, fins [distance behind centre, span, chord]
@@ -540,7 +549,7 @@ addEventListener('keydown',e=>{if(run&&e.key.toLowerCase()=='x'&&!e.repeat)cycle
 function start(){
  if(P&&P.ej)S.remove(P.ej.g);clearFlares();foes.concat(shots,fx,wrecks,P?[P]:[]).forEach(o=>S.remove(o.m));foes=[];shots=[];fx=[];wrecks=[];
  const j=JETS[pick],m=shadowize(jet(j,0x7d8a96));m.rotation.order='YXZ';m.position.set(0,180,0);
- P={m,j,hp:j[4],sp:j[2]*.8,yaw:0,pit:0,roll:0};wave=score=lockT=mslT=flareT=0;flares=8;rack=[];arm();keys={};
+ const initialSpeed=j[2]*.8;P={m,j,hp:j[4],sp:initialSpeed,vel:fwd(m).multiplyScalar(initialSpeed),rollRate:0,pitchRate:0,yawRate:0,stall:0};wave=score=lockT=mslT=flareT=0;flares=8;rack=[];arm();keys={};
  spawn();run=true;$('menu').style.display='none';$('touch').className='live';document.activeElement.blur()}
 function end(t){run=false;hiScore=Math.max(hiScore,score);try{localStorage.setItem('ic.best',hiScore)}catch(e){}const m=$('msg');m.textContent=`${t} Score ${score}${hiScore?` \u00b7 Best ${hiScore}`:''}.`;m.className=/complete/i.test(t)?'win':'res';$('go').textContent='Fly again';$('menu').style.display='';$('touch').className=''}
 $('go').onclick=start;$('wp').onclick=()=>cycle();$('ej').onclick=()=>eject();$('view').onclick=()=>cockpit=!cockpit;
@@ -582,13 +591,16 @@ addEventListener('keydown',e=>{if(e.key.toLowerCase()=='j'&&!e.repeat)eject()});
 function update(dt){
  if(P.dead){P.dead-=dt;fxStep(dt);sky.position.copy(C.position);if(P.ej)ejStep(dt);else{C.up.set(0,1,0);C.lookAt(P.m.position)}if(P.dead<=0)end(P.msg);return}
  const k=(...a)=>a.some(x=>keys[x]),p=P.m.position,j=P.j;
- const turn=(k('d','arrowright')?1:0)-(k('a','arrowleft')?1:0),rud=(k('e')?1:0)-(k('q')?1:0),pull=(k('s','arrowdown')?1:0)-(k('w','arrowup')?1:0),ag=j[3]/8;
- const ease=Math.min(1,dt*7);P.roll+=(turn*ag*2.4-P.roll)*ease;P.pit+=(pull*ag*1.2-P.pit)*ease;P.yaw+=(rud*ag*.5-P.yaw)*ease;
- P.m.rotateZ(P.roll*dt);P.m.rotateX(-P.pit*dt);P.m.rotateY(-P.yaw*dt);
+ const turn=(k('d','arrowright')?1:0)-(k('a','arrowleft')?1:0),rud=(k('e')?1:0)-(k('q')?1:0),pull=((k('s','arrowdown')?1:0)-(k('w','arrowup')?1:0))*(pitchInverted?-1:1),authority=clamp(P.sp/(j[2]*.75),.4,1.05)*clamp(j[3]/8,.9,1.1);
+ P.rollRate+=(-turn*1.9*authority-P.rollRate)*Math.min(1,dt*9);P.pitchRate+=(pull*.65*authority-P.pitchRate)*Math.min(1,dt*7);P.yawRate+=(rud*.12*authority-P.yawRate)*Math.min(1,dt*6);
+ P.m.rotateZ(P.rollRate*dt);P.m.rotateX(-P.pitchRate*dt);P.m.rotateY(P.yawRate*dt);P.m.quaternion.normalize();const f=fwd(P.m);
  anim(P.m,turn,pull,rud,P.sp,k('shift')?1.8:k('control')?.3:1,dt);
- const goal=j[2]*(k('shift')?1.15:k('control')?.45:.8);P.sp+=(goal-P.sp)*dt;
- const f=fwd(P.m);p.addScaledVector(f,P.sp*dt);
- if(p.y>900){p.y=900}if(p.y<8)return die('You hit the sea.',true);if(hitIsle(p))return die('You flew into a mountain.',true);
+ const goal=j[2]*(k('shift')?1.2:k('control')?.45:.8),accel=clamp((goal-P.sp)*.65+P.sp*.015,-18,k('shift')?22:14);
+ P.vel.addScaledVector(fwd(P.m),accel*dt);P.vel.addScaledVector(new V(1,0,0).applyQuaternion(P.m.quaternion),rud*2.2*clamp(P.sp/(j[2]*.8),0,1.4)**2*dt);const flight=aeroStep(P.m,P.vel,j[2]*.8,dt);
+ P.sp=flight.speed;P.stall+=(flight.stall-P.stall)*Math.min(1,dt*(flight.stall>P.stall?3:2));
+ if(P.stall>.45)P.pitchRate-=P.stall*.35*dt;
+ p.addScaledVector(P.vel,dt);
+ if(p.y>900){p.y=900;if(P.vel.y>0)P.vel.y=0}if(p.y<8)return die('You hit the sea.',true);if(hitIsle(p))return die('You flew into a mountain.',true);
  sky.position.copy(p);wtex.offset.set(p.x/200,-p.z/200);
  sea.position.set(p.x,0,p.z);
  isles.forEach(i=>{for(const a of['x','z']){if(i.position[a]-p[a]>2000)i.position[a]-=4000;if(p[a]-i.position[a]>2000)i.position[a]+=4000}});
@@ -610,14 +622,15 @@ function update(dt){
   s.t=W[2]/W[4]+2+(s.drop||0);s.arm=(s.drop||0)+.25;return false});
  if(k('r')&&flareT<=0&&flares>0){flareT=1.5;flares--;dropFlares()}
 
- foes.forEach(e=>{const q=e.m.position,d=p.clone().sub(q),dist=d.length();
-  let want=Math.atan2(d.x,d.z);if(dist<90)want+=2.5;
-  const diff=Math.atan2(Math.sin(want-e.m.rotation.y),Math.cos(want-e.m.rotation.y)),rate=e.ace?1:.4+wave*.07;
-  e.m.rotation.y+=Math.max(-rate*dt,Math.min(rate*dt,diff));
-  e.m.rotation.z=-Math.max(-1,Math.min(1,diff));
-  e.m.rotation.x=Math.max(-.5,Math.min(.5,-Math.atan2(d.y,Math.hypot(d.x,d.z))));
-  if(q.y<40)e.m.rotation.x=-.4;
-  q.addScaledVector(fwd(e.m),e.sp*dt);anim(e.m,Math.max(-1,Math.min(1,diff)),0,0,e.sp,1,dt);
+ foes.forEach(e=>{const q=e.m.position,d=p.clone().sub(q),dist=d.length(),lead=clamp(dist/Math.max(e.sp+P.sp,1)*.8,.25,2.4),aimPoint=p.clone().addScaledVector(P.vel,lead);
+  if(dist<220){const lateral=new V(-d.z,0,d.x);if(lateral.lengthSq()>.01)aimPoint.addScaledVector(lateral.normalize(),e.orbit*(220-dist)*.65)}
+  aimPoint.y=clamp(aimPoint.y,80,360);const toAim=aimPoint.sub(q),want=Math.atan2(toAim.x,toAim.z),diff=Math.atan2(Math.sin(want-e.heading),Math.cos(want-e.heading)),maxBank=e.ace?1.15:1.02;
+  const bankTarget=clamp(diff*1.5,-1,1)*maxBank;e.bank+=clamp(bankTarget-e.bank,-(e.ace?1.35:1)*dt,(e.ace?1.35:1)*dt);
+  e.heading+=clamp(9.8*Math.tan(e.bank)/Math.max(e.vel.length(),25),-.55,.55)*dt;
+  const desiredPitch=clamp(Math.atan2(toAim.y,Math.hypot(toAim.x,toAim.z)),-.35,.42);e.pitch+=clamp(desiredPitch-e.pitch,-.5*dt,.5*dt);
+  e.m.rotation.set(-e.pitch,e.heading,-e.bank,'YXZ');
+  e.vel.addScaledVector(fwd(e.m),clamp((e.sp-e.vel.length())*.65+e.sp*.015,-18,14)*dt);aeroStep(e.m,e.vel,e.sp,dt);q.addScaledVector(e.vel,dt);
+  anim(e.m,clamp(diff,-1,1),0,0,e.sp,1,dt);
   e.cool-=dt;const aim=fwd(e.m).angleTo(d);
   if(e.cool<=0&&aim<.3&&dist<500){const m=dist>150,dir=d.normalize(),from=!m&&e.m.userData.gunPoint?e.m.localToWorld(e.m.userData.gunPoint.clone()):q;shoot(from,dir,m,false,m?P:null);if(!m)muzzleFlash(from,dir);e.cool=m?(e.ace?3:7):.25}});
 
@@ -647,6 +660,7 @@ function hud(){x.clearRect(0,0,H.width,H.height);if(!run)return;C.updateMatrixWo
  const c=at(P.m.position.clone().addScaledVector(fwd(P.m),250));if(c){x.beginPath();x.arc(...c,14,0,7);x.stroke()}
  foes.forEach(e=>{const q=at(e.m.position);if(!q)return;const l=e==target&&lockT>WPN[cur][3];x.strokeStyle=l?'#ff5040':'#8ff0c8';x.strokeRect(q[0]-18,q[1]-18,36,36);x.fillText((l?'LOCK ':'')+Math.round(e.m.position.distanceTo(P.m.position))+' m',q[0]-18,q[1]-24)});
  const top=50;[P.j[0],`Wave ${wave}/5   Score ${score}`,`Speed ${Math.round(P.sp*9)}   Alt ${Math.round(P.m.position.y*10)}`,`Armor ${Math.max(0,Math.round(P.hp))}   ${WPN[cur][1]} x${msl}   Flares ${flares}`,gunOf(P.j)?`Gun ${gunAmmo}`:'No gun'].forEach((t,i)=>x.fillText(t,14,top+i*20));
+ if(P.stall>.35){x.fillStyle='#ffb03a';x.font='bold 18px system-ui';x.fillText(P.stall>.75?'STALL - LOWER NOSE, ADD POWER':'STALL WARNING',14,top+110)}
  if(shots.some(s=>s.msl&&!s.own&&s.tgt===P&&s.t>0)){x.fillStyle='#ffb03a';x.font='bold 24px system-ui';x.fillText('MISSILE! Flares (R)',H.width/2-105,H.height*.25)}
  const cx=H.width-70,cy=75;x.strokeStyle='#8ff0c8';x.beginPath();x.arc(cx,cy,55,0,7);x.stroke();x.fillStyle='#fff';x.fillRect(cx-2,cy-2,4,4);
  const h=fwd(P.m),hd=Math.atan2(h.x,h.z),s=Math.sin(hd),co=Math.cos(hd);x.fillStyle='#ff5040';foes.forEach(e=>{const dx=e.m.position.x-P.m.position.x,dz=e.m.position.z-P.m.position.z;let a=(-dx*co+dz*s)/16,b=-(dx*s+dz*co)/16,n=Math.max(1,Math.hypot(a,b)/52);x.fillRect(cx+a/n-3,cy+b/n-3,6,6)})}
